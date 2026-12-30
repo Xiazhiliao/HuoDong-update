@@ -1,7 +1,7 @@
 import { lib, game, ui, get, ai, _status } from '../../../../noname.js';
 
 const packs = function () {
-    var decadeQiHuan = {
+    const decadeQiHuan = {
         name: 'decadeQiHuan',
         connect: true,
         characterSort: {
@@ -27,7 +27,7 @@ const packs = function () {
             QH_yuanshao: ['male', 'qun', 15, ['luanji', 'QH_xueyi', 'qiluan'], ['character:re_yuanshao']],
             QH_yuanshu: ['male', 'qun', 16, ['drlt_yongsi', 'QH_wangzun', 'QH_weidi'], ['character:yl_yuanshu']],
             QH_guotufengji: ['male', 'qun', 15, ['rejigong', 'shifei', 'QH_chanmou'], ['character:guotufengji']],
-            QH_yanwen: ['male', 'qun', 16, ['shuangxiong', 'jianchu', 'QH_yongdou'], ['character:yanwen']],
+            QH_yanwen: ['male', 'qun', 16, ['shuangxiong', 'jianchu', 'QH_yongdou'], ['character:yanwen', 'name:颜|良-文|丑']],
             QH_caoang: ['male', 'wei', 15, ['kaikang', 'wushuang', 'feiying'], ['character:caoang']],
             QH_caoren: ['male', 'wei', 18, ['xinjushou', 'xinjiewei', 'xinshensu'], ['character:caoren']],
             QH_jushou: ['male', 'qun', 16, ['jianying', 'shibei', 'zhaxiang'], ['character:yj_jushou']],
@@ -68,17 +68,17 @@ const packs = function () {
                 filter(event, player, name) {
                     if (player.hasSkill('QH_rehuanshi_' + name)) return false;
                     if (!game.hasPlayer(function (current) {
-                        if (!lib.skill.lztunjiang.filterx({ player: current }, player)) return false;
+                        if (!(get.mode() === 'identity' ? get.attitude(player, current) > 0 : current.isFriendOf(player))) return false;
                         return current != player && current.hasSkill('QH_rehuanshi') && current.countCards('he', card => get.type2(card) == get.type2(event.card));
                     })) return false;
-                    if (name == 'useCardToTarget') return lib.skill.lztunjiang.filtery({ player: event.player }, player) && event.targets.length == 1;
-                    return event.isFirstTarget && event.targets.some(target => lib.skill.lztunjiang.filtery({ player: target }, player));
+                    if (name == 'useCardToTarget') return (get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player)) && event.targets.length == 1;
+                    return event.isFirstTarget && event.targets.some(target => (get.mode() === 'identity' ? get.attitude(player, target) < 0 : target.isEnemyOf(player)));
                 },
                 forced: true,
                 content() {
                     player.addTempSkill('QH_rehuanshi_' + event.triggername);
                     var target = game.filterPlayer(function (current) {
-                        if (!lib.skill.lztunjiang.filterx({ player: current }, player)) return false;
+                        if (!(get.mode() === 'identity' ? get.attitude(player, current) > 0 : current.isFriendOf(player))) return false;
                         return current != player && current.hasSkill('QH_rehuanshi') && current.countCards('he', card => get.type2(card) == get.type2(trigger.card));
                     }).randomGet();
                     target.discard(target.getCards('he', card => card => get.type2(card) == get.type2(trigger.card)).randomGets(1));
@@ -86,7 +86,7 @@ const packs = function () {
                         trigger.getParent().targets.remove(player);
                         trigger.getParent().triggeredTargets2.remove(player);
                     }
-                    else trigger.getParent().directHit.addArray(trigger.targets.some(target => lib.skill.lztunjiang.filtery({ player: target }, player)));
+                    else trigger.getParent().directHit.addArray(trigger.targets.filter(target => (get.mode() === 'identity' ? get.attitude(player, target) < 0 : target.isEnemyOf(player))));
                 },
                 subSkill: {
                     useCardToPlayered: { charlotte: true },
@@ -97,19 +97,22 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { player: 'phaseUseBegin' },
                 filter(event, player) {
-                    return player.getEnemies().length > 0;
+                    const nanman = get.autoViewAs({ name: 'nanman', isCard: true });
+                    return player.getEnemies().some(current => player.canUse(nanman, current));
                 },
                 forced: true,
-                content() {
-                    'step 0'
-                    player.chooseUseTarget({ name: 'nanman' }, true, []);
-                    'step 1'
+                async content(event, trigger, player) {
+                    const nanman = get.autoViewAs({ name: 'nanman', isCard: true });
+                    const enemies = player.getEnemies().filter(current => player.canUse(nanman, current));
+                    if (!enemies.length) return;
+                    const next = player.useCard(nanman, enemies);
+                    await next;
                     if (!player.hasHistory('sourceDamage', function (evt) {
-                        var card = evt.card;
+                        const card = evt.card;
                         if (!card || card.name != 'nanman') return false;
-                        var evtx = evt.getParent('useCard');
-                        return evtx.card == card && evtx.getParent() == event;
-                    })) player.draw(3);
+                        const evtx = evt.getParent('useCard');
+                        return evtx.card == card && evtx == next;
+                    })) await player.draw(3);
                 },
             },
             QH_andu: {
@@ -142,32 +145,31 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { source: 'damageSource' },
                 filter(event, player) {
-                    return game.players.length > 2 && player.countCards('he');
+                    const target = event.player;
+                    return [target.getNext(), target.getPrevious()].some(current => current.isIn()) && player.countCards('he');
                 },
-                direct: true,
-                content() {
-                    'step 0'
-                    player.chooseCardTarget({
-                        prompt: get.prompt2('QH_suxi'),
-                        filterCard: true,
+                async cost(event, trigger, player) {
+                    const target = trigger.player;
+                    const list = [target.getNext(), target.getPrevious()];
+                    event.result = await player.chooseCardTarget({
+                        prompt: get.prompt2(event.skill),
+                        filterCard: lib.filter.cardDiscardable,
                         position: 'he',
                         filterTarget(card, player, target) {
-                            return [_status.event.getTrigger().player.next, _status.event.getTrigger().player.previous].includes(target);
+                            return get.event().list.includes(target);
                         },
                         ai1(card) {
                             return 7 - get.value(card);
                         },
                         ai2(target) {
-                            return -get.attitude(_status.event.player, target)
+                            const player = get.player();
+                            return get.effect(target, { name: 'losehp' }, player, player)
                         }
-                    });
-                    'step 1'
-                    if (result.bool) {
-                        var target = result.targets[0];
-                        player.logSkill('QH_suxi', target);
-                        player.discard(result.cards);
-                        target.loseHp();
-                    }
+                    }).set('list', list).forResult();
+                },
+                async content(event, trigger, player) {
+                    await player.discard(event.cards);
+                    await event.targets[0].loseHp();
                 },
             },
             QH_chibi: {
@@ -192,24 +194,21 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { player: ['useCard', 'respond'] },
                 filter(event, player) {
-                    return ['sha', 'shan'].includes(event.card.name) && player != _status.currentPhase;
+                    return ['sha', 'shan'].includes(event.card.name) && player != _status.currentPhase && game.hasPlayer(current => player != current);
                 },
-                direct: true,
-                content() {
-                    'step 0'
-                    player.chooseTarget(get.prompt2('QH_leixi'), lib.filter.notMe).ai = function (target) {
-                        return get.damageEffect(target, _status.event.player, _status.event.player, 'thunder') && target.countCards('he');
-                    };
-                    'step 1'
-                    if (result.bool) {
-                        player.logSkill('QH_leixi', result.targets);
-                        event.target = result.targets[0];
-                        event.target.judge();
-                    }
-                    else event.finish();
-                    'step 2'
-                    if (result.color == 'red') player.discardPlayerCard(target, 'he', 2, true);
-                    else target.damage(2, 'thunder');
+                async cost(event, trigger, player) {
+                    event.result = await player.chooseTarget(get.prompt2(event.hasSkill), lib.filter.notMe).set('ai', target => {
+                        const player = get.player();
+                        const eff1 = get.damageEffect(target, player, player, 'thunder');
+                        const eff2 = get.effect(target, { name: 'guohe_copy2' }, player, player);
+                        return Math.max(eff1, eff2);
+                    }).forResult();
+                },
+                async content(event, trigger, player) {
+                    const target = event.targets[0];
+                    const result = await target.judge().forResult();
+                    if (result?.color == 'red') await player.discardPlayerCard(target, 'he', 2, true);
+                    else if (result?.color == 'black') await target.damage(2, 'thunder');
                 },
                 ai: { expose: 0.2 },
             },
@@ -232,23 +231,22 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { global: 'useCard' },
                 filter(event, player) {
-                    return (event.player == player || player.getEnemies().includes(event.player)) && get.color(event.card, event.player) == 'black';
+                    if (get.color(event.card, event.player) !== 'black') return false;
+                    return player.getEnemies().includes(event.player) || (event.player == player && player.getEnemies().some(current => current.countCards('he')));
                 },
-                direct: true,
-                content() {
-                    'step 0'
+                forced: true,
+                logTarget(event, player) {
+                    if (event.player == player) {
+                        return player.getEnemies(current => current.countCards('he')).randomGet();;
+                    }
+                    return event.player;
+                },
+                async content(event, trigger, player) {
                     if (trigger.player == player) {
-                        var target = player.getEnemies(function (current) {
-                            return current.countCards('he');
-                        }).randomGet();
-                        if (target) {
-                            player.logSkill('QH_heimu', target);
-                            target.discard(target.getCards('he').randomGet());
-                        }
+                        await event.targets[0].randomDiscard('he', 'random');
                     }
                     else {
-                        player.logSkill('QH_heimu', trigger.player);
-                        player.draw();
+                        await player.draw();
                     }
                 },
             },
@@ -299,20 +297,22 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { player: 'phaseJieshuBegin' },
                 forced: true,
-                content() {
-                    player.loseMaxHp();
+                async content(event, trigger, player) {
+                    await player.loseMaxHp();
                 },
                 subSkill: {
                     damage: {
+                        audio: 'QH_jibing',
                         trigger: { player: 'loseMaxHpEnd' },
                         filter(event, player) {
                             return player.getEnemies().length > 0;
                         },
-                        direct: true,
-                        content() {
-                            var target = player.getEnemies().randomGet();
-                            player.logSkill('QH_jibing', target);
-                            target.damage();
+                        forced: true,
+                        logTarget(event, player) {
+                            return player.getEnemies().randomGet();
+                        },
+                        async content(event, trigger, player) {
+                            await event.targets[0].damage();
                         },
                     },
                 },
@@ -350,7 +350,7 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { global: 'useCard' },
                 filter(event, player) {
-                    if (!lib.skill.lztunjiang.filtery(event, player) || !event.player.isPhaseUsing()) return false;
+                    if (!(get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player)) || !event.player.isPhaseUsing()) return false;
                     var evt = event.getParent('phaseUse');
                     var history = event.player.getHistory('useCard', function (evt2) {
                         return evt2.getParent('phaseUse') == evt && get.type2(evt2.card) == 'trick';
@@ -380,14 +380,14 @@ const packs = function () {
                 filter(event, player) {
                     if (!['sha', 'juedou', 'guohe'].includes(event.card.name)) return false;
                     return game.hasPlayer(function (current) {
-                        return lib.skill.lztunjiang.filtery({ player: current }, player) && !event.targets.includes(current) && lib.filter.targetEnabled2(event.card, player, current);
+                        return (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)) && !event.targets.includes(current) && lib.filter.targetEnabled2(event.card, player, current);
                     });
                 },
                 forced: true,
                 usable: 3,
                 logTarget(event, player) {
                     return game.filterPlayer(function (current) {
-                        return lib.skill.lztunjiang.filtery({ player: current }, player) && !event.targets.includes(current) && lib.filter.targetEnabled2(event.card, player, current);
+                        return (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)) && !event.targets.includes(current) && lib.filter.targetEnabled2(event.card, player, current);
                     });
                 },
                 content() {
@@ -406,7 +406,7 @@ const packs = function () {
                     'step 0'
                     player.draw(3);
                     'step 1'
-                    var targets = game.filterPlayer(current => current.countCards('h') < player.countCards('h') && lib.skill.lztunjiang.filtery({ player: current }, player));
+                    var targets = game.filterPlayer(current => current.countCards('h') < player.countCards('h') && (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)));
                     if (targets.length) {
                         for (var target of targets) player.gainPlayerCard(target, 'he', true);
                     }
@@ -416,7 +416,7 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { global: 'useCardToPlayered' },
                 filter(event, player) {
-                    if (!lib.skill.lztunjiang.filtery(event, player) || !_status.currentPhase || _status.currentPhase != event.player) return false;
+                    if (!(get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player)) || !_status.currentPhase || _status.currentPhase != event.player) return false;
                     return event.isFirstTarget && event.player.getHistory('useCard', evt => evt.card.name == 'sha').length >= 3;
                 },
                 forced: true,
@@ -467,12 +467,12 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { player: 'damageEnd' },
                 filter(event, player) {
-                    const targets = game.filterPlayer(current => lib.skill.lztunjiang.filtery({ player: current }, player));
+                    const targets = game.filterPlayer(current => (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)));
                     if (!targets.length) return false;
                     return targets.length == 1 || targets[0].hp != targets[1].hp;
                 },
                 logTarget(event, player) {
-                    const targets = game.filterPlayer(current => lib.skill.lztunjiang.filtery({ player: current }, player));
+                    const targets = game.filterPlayer(current => (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)));
                     targets.sort((a, b) => a.hp - b.hp);
                     return targets[0];
                 },
@@ -490,7 +490,7 @@ const packs = function () {
                 trigger: { global: 'dying' },
                 filter(event, player) {
                     if (!event.player.countCards('h')) return false;
-                    return lib.skill.lztunjiang.filtery(event, player);
+                    return (get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player));
                 },
                 logTarget: 'player',
                 forced: true,
@@ -503,15 +503,15 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { player: 'phaseBegin' },
                 filter(event, player) {
-                    return player.isMaxHandcard();
+                    return player.isMaxHandcard() && player.getEnemies().length;
                 },
-                direct: true,
-                locked: true,
-                content() {
-                    var targets = game.filterPlayer(current => lib.skill.lztunjiang.filtery({ player: current }, player));
-                    if (player.countCards('h') < player.hp * 2) targets = targets.randomGets(1);
-                    player.logSkill('QH_lingba', targets);
-                    for (var i of targets) i.damage();
+                forced: true,
+                logTarget(event, player) {
+                    if (player.countCards('h') < player.hp * 2) return player.getEnemies().sortBySeat();
+                    return player.getEnemies().randomGet();
+                },
+                async content(event, trigger, player) {
+                    for (const target of event.targets) await target.damage();
                 },
             },
             QH_pozhan: {
@@ -550,7 +550,7 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { global: 'phaseJieshuBegin' },
                 filter(event, player) {
-                    if (!lib.skill.lztunjiang.filtery(event, player)) return false;
+                    if (!(get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player))) return false;
                     var num = 0;
                     event.player.getHistory('sourceDamage', function (evt) {
                         if (evt.player == player) num += evt.num;
@@ -583,18 +583,20 @@ const packs = function () {
                     var cards = [];
                     game.countPlayer(function (current) {
                         if (current == player || current.group != 'qun') return false;
-                        var evt = event.getl(current);
+                        var evt = trigger.getl(current);
                         if (evt?.cards2?.someInD('d')) cards.addArray(evt.cards2.filterInD('d'));
                     });
                     var card = cards.randomGet();
                     player.gain(card);
                     var targets = game.filterPlayer(function (current) {
                         if (current == player || current.group != 'qun') return false;
-                        var evt = event.getl(current);
+                        var evt = trigger.getl(current);
                         return evt?.cards2.filterInD('d').includes(card);
                     });
                     if (targets.length) {
-                        for (var i of targets) player.gain(i.getCards('hej').randomGets(1), i, 'giveAuto');
+                        for (const target of targets) {
+                            if (target.hasCards('hej')) player.gain(target.getCards('hej').randomGets(1), target, 'giveAuto');
+                        }
                     }
                 },
             },
@@ -651,7 +653,7 @@ const packs = function () {
                 trigger: { player: 'damageEnd', source: 'damageBegin1' },
                 filter(event, player, name) {
                     if (name == 'damageEnd') return player.countMark('QH_yankong') < 4;
-                    return lib.skill.lztunjiang.filtery(event, player) && player.hasMark('QH_yankong');
+                    return (get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player)) && player.hasMark('QH_yankong');
                 },
                 forced: true,
                 content() {
@@ -672,7 +674,7 @@ const packs = function () {
                     if (player.countCards('h') < 10) player.drawTo(10);
                     'step 1'
                     if (player.isMaxHandcard()) {
-                        var targets = game.filterPlayer(current => current.countCards('h') && lib.skill.lztunjiang.filtery({ player: current }, player));
+                        var targets = game.filterPlayer(current => current.countCards('h') && (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)));
                         if (targets.length) {
                             player.line(targets);
                             for (var i of targets) player.gain(i.getCards('h').randomGets(1), i, 'giveAuto');
@@ -686,14 +688,14 @@ const packs = function () {
                 trigger: { global: ['gainAfter', 'loseAsyncAfter'] },
                 filter(event, player) {
                     return game.hasPlayer(function (current) {
-                        if (!lib.skill.lztunjiang.filtery({ player: current }, player)) return false;
+                        if (!(get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player))) return false;
                         return current.isPhaseUsing() && event.getg(current).length > 0 && current.countCards('h') > 10;
                     });
                 },
                 forced: true,
                 logTarget(event, player) {
                     return game.findPlayer(function (current) {
-                        if (!lib.skill.lztunjiang.filtery({ player: current }, player)) return false;
+                        if (!(get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player))) return false;
                         return current.isPhaseUsing() && event.getg(current).length > 0 && current.countCards('h') > 10;
                     });
                 },
@@ -710,7 +712,7 @@ const packs = function () {
                             if (!event.isPhaseUsing()) return false;
                             var num = 0;
                             player.getHistory('damage', evt => num += evt.num);
-                            return num >= 5 && lib.skill.lztunjiang.filtery(event, player) && event.player.countCards('he');
+                            return num >= 5 && (get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player)) && event.player.countCards('he');
                         },
                         forced: true,
                         logTarget: 'player',
@@ -726,7 +728,7 @@ const packs = function () {
                 trigger: { global: 'useCard' },
                 filter(event, player) {
                     if (!_status.currentPhase || _status.currentPhase != event.player) return false;
-                    if (!lib.skill.lztunjiang.filtery(event, player)) return false;
+                    if (!(get.mode() === 'identity' ? get.attitude(player, event.player) < 0 : event.player.isEnemyOf(player))) return false;
                     return event.player.getHistory('useCard').indexOf(event) == 0;
                 },
                 forced: true,
@@ -739,12 +741,12 @@ const packs = function () {
                 audio: 'ext:活动武将/audio/skill:true',
                 trigger: { player: 'damageEnd' },
                 filter(event, player) {
-                    if (!game.hasPlayer(current => lib.skill.lztunjiang.filtery({ player: current }, player))) return false;
+                    if (!game.hasPlayer(current => (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)))) return false;
                     return player.getHistory('damage').indexOf(event) < 3;
                 },
                 forced: true,
                 content() {
-                    var target = game.filterPlayer(current => lib.skill.lztunjiang.filtery({ player: current }, player)).randomGet();
+                    var target = game.filterPlayer(current => (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player))).randomGet();
                     player.line(target);
                     target.loseHp();
                 },
@@ -797,14 +799,14 @@ const packs = function () {
                     var num = player.countCards('h') - target.countCards('h');
                     if (num > 0) player.chooseToDiscard(num, 'he', true);
                     'step 1'
-                    var targets = game.filterPlayer(current => lib.skill.lztunjiang.filtery({ player: current }, player));
+                    var targets = game.filterPlayer(current => (get.mode() === 'identity' ? get.attitude(player, current) < 0 : current.isEnemyOf(player)));
                     if (targets.length) {
                         var map = {}, num = 5;
                         while (num > 0) {
                             num--;
                             var target = targets.randomGet();
-                            if (!map[target.playerid]) map[target.playerid] = 1;
-                            else map[target.playerid]++;
+                            map[target.playerid] ??= 0;
+                            map[target.playerid]++;
                         }
                         targets = targets.filter(current => map[current.playerid]);
                         for (var i of targets) {
@@ -831,7 +833,7 @@ const packs = function () {
             QH_huanshi: '宦势',
             QH_huanshi_info: '锁定技，当你成为延时锦囊牌的目标后，进行一次判定，若结果为黑色，将此牌置入弃牌堆。',
             QH_leixi: '雷袭',
-            QH_leixi_info: '当你于回合外使用或打出【杀】或【闪】时，你可以选择一名其他角色，令其进行判定，若结果为红色，弃置该角色两张牌；若结果为黑色，对其造成2点伤害。',
+            QH_leixi_info: '当你于回合外使用或打出【杀】或【闪】时，你可以选择一名其他角色，令其进行判定，若结果为红色，你弃置该角色两张牌；若结果为黑色，你对其造成2点伤害。',
             QH_huangjie: '黄结',
             QH_huangjie_info: '锁定技，出牌阶段，你使用一张牌时，若此牌目标不是敌方角色，你摸一张牌。',
             QH_suxi: '速袭',
@@ -884,7 +886,7 @@ const packs = function () {
             QH_xueyi_info: '锁定技。①摸牌阶段，你改为摸X张牌。②你的手牌上限+X。（X为场上的群势力角色数）',
             QH_yuanshu: '袁术',
             QH_wangzun: '妄尊',
-            QH_wangzun_info: '锁定技，敌方角色的结束阶段开始时，若其本回合对你造成的伤害总数为：0，其弃置两张牌；大于1，你对其造成1点伤害。',
+            QH_wangzun_info: '锁定技，敌方角色的结束阶段，若其本回合对你造成的伤害总数为：0，其弃置两张牌；大于1，你对其造成1点伤害。',
             QH_weidi: '伪帝',
             QH_weidi_info: '锁定技，其他群势力角色的牌因弃置进入弃牌堆后，你随机获得其中的一张，然后随机获得其区域内的一张牌。',
             QH_guotufengji: '郭图逄纪',
@@ -922,17 +924,17 @@ const packs = function () {
             QH_huolu_info: '锁定技，出牌阶段开始时，若你的手牌数为全场最多，你须将手牌数弃置至全场最少，然后将总共5点随机伤害分配给任意敌方角色。',
         },
     };
-    for (let i in decadeQiHuan.character) {
-        decadeQiHuan.character[i][4] ??= [];
+    for (const i in decadeQiHuan.character) {
+        if (Array.isArray(decadeQiHuan.character[i])) decadeQiHuan.character[i] = get.convertedCharacter(decadeQiHuan.character[i]);
+        decadeQiHuan.character[i].trashBin ??= [];
         if (_status['extension_活动武将_files']?.audio.die.files.includes(`${i}.mp3`)) {
-            decadeQiHuan.character[i][4].push('die:ext:活动武将/audio/die:true');
-            decadeQiHuan.translate[`#ext:活动武将/audio/die/${i}:die`] = '点击播放阵亡配音';
+            decadeQiHuan.character[i].dieAudios ??= [];
+            decadeQiHuan.character[i].dieAudios.push('ext:活动武将/audio/die:true');
+            decadeQiHuan.translate[`#ext:活动武将/audio/die/${i}:die`] ??= '点击播放阵亡配音';
         }
-        decadeQiHuan.character[i][4].push('ext:活动武将/image/character/' + i + '.jpg');
+        if (_status['extension_活动武将_files']?.image.character.files.includes(`${i}.jpg`)) decadeQiHuan.character[i].img = `extension/活动武将/image/character/${i}.jpg`;
     }
-    lib.config.all.characters.push('decadeQiHuan');
     lib.config.all.sgscharacters.push('decadeQiHuan');
-    if (!lib.config.characters.includes('decadeQiHuan')) lib.config.characters.remove('decadeQiHuan');
     lib.translate['decadeQiHuan_character_config'] = '<span style="font-family: xingkai">戚宦之争</span>';
     return decadeQiHuan;
 };
